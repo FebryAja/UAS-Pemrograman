@@ -76,7 +76,7 @@ st.markdown("""
     }
     
     .insight-box {
-        background: linear-gradient(135deg, #e0f2fe 0%, #dbeafe 100%);
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
         padding: 1.5rem;
         border-left: 5px solid #3b82f6;
         border-radius: 10px;
