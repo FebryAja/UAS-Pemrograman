@@ -7,9 +7,17 @@ Dashboard interaktif untuk visualisasi hasil analisis data e-commerce
 import streamlit as st
 import pandas as pd
 import numpy as np
-import plotly.express as px
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
+
+# Import plotly dengan error handling
+try:
+    import plotly.express as px
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+    PLOTLY_AVAILABLE = True
+except ImportError:
+    st.error("❌ Plotly not installed. Please add 'plotly' to requirements.txt")
+    PLOTLY_AVAILABLE = False
+
 from datetime import datetime
 import warnings
 warnings.filterwarnings('ignore')
@@ -70,52 +78,93 @@ st.markdown("""
 # ===============================
 # FUNGSI LOADING DATA
 # ===============================
-@st.cache_data
+@st.cache_data(show_spinner=False)
 def load_data():
-    """Load semua dataset yang diperlukan"""
+    """Load semua dataset yang diperlukan dengan error handling"""
     try:
-        # Load datasets
-        orders_df = pd.read_csv('orders_dataset.csv')
-        order_items_df = pd.read_csv('order_items_dataset.csv')
-        order_payments_df = pd.read_csv('order_payments_dataset.csv')
-        order_reviews_df = pd.read_csv('order_reviews_dataset.csv')
-        products_df = pd.read_csv('products_dataset.csv')
-        product_category_df = pd.read_csv('product_category_name_translation.csv')
-        sellers_df = pd.read_csv('sellers_dataset.csv')
-        customers_df = pd.read_csv('customers_dataset.csv')
+        # List semua files yang dibutuhkan
+        required_files = {
+            'orders': 'orders_dataset.csv',
+            'order_items': 'order_items_dataset.csv',
+            'order_payments': 'order_payments_dataset.csv',
+            'order_reviews': 'order_reviews_dataset.csv',
+            'products': 'products_dataset.csv',
+            'product_category': 'product_category_name_translation.csv',
+            'sellers': 'sellers_dataset.csv',
+            'customers': 'customers_dataset.csv'
+        }
         
-        # Convert datetime columns
+        # Check file existence
+        import os
+        missing_files = []
+        for name, filename in required_files.items():
+            if not os.path.exists(filename):
+                missing_files.append(filename)
+        
+        if missing_files:
+            st.error(f"❌ File tidak ditemukan: {', '.join(missing_files)}")
+            st.info("💡 Pastikan semua file CSV berada di folder yang sama dengan dashboard.py")
+            return None
+        
+        # Load datasets dengan progress
+        data_dict = {}
+        
+        # Load each dataset
+        data_dict['orders'] = pd.read_csv(required_files['orders'])
+        data_dict['order_items'] = pd.read_csv(required_files['order_items'])
+        data_dict['order_payments'] = pd.read_csv(required_files['order_payments'])
+        data_dict['order_reviews'] = pd.read_csv(required_files['order_reviews'])
+        data_dict['products'] = pd.read_csv(required_files['products'])
+        data_dict['product_category'] = pd.read_csv(required_files['product_category'])
+        data_dict['sellers'] = pd.read_csv(required_files['sellers'])
+        data_dict['customers'] = pd.read_csv(required_files['customers'])
+        
+        # Convert datetime columns dengan error handling
         datetime_cols = ['order_purchase_timestamp', 'order_approved_at', 
                          'order_delivered_carrier_date', 'order_delivered_customer_date',
                          'order_estimated_delivery_date']
+        
         for col in datetime_cols:
-            if col in orders_df.columns:
-                orders_df[col] = pd.to_datetime(orders_df[col], errors='coerce')
+            if col in data_dict['orders'].columns:
+                try:
+                    data_dict['orders'][col] = pd.to_datetime(data_dict['orders'][col], errors='coerce')
+                except Exception as e:
+                    st.warning(f"⚠️ Warning: Tidak bisa convert kolom {col} ke datetime: {e}")
         
-        if 'review_creation_date' in order_reviews_df.columns:
-            order_reviews_df['review_creation_date'] = pd.to_datetime(
-                order_reviews_df['review_creation_date'], errors='coerce'
-            )
+        if 'review_creation_date' in data_dict['order_reviews'].columns:
+            try:
+                data_dict['order_reviews']['review_creation_date'] = pd.to_datetime(
+                    data_dict['order_reviews']['review_creation_date'], errors='coerce'
+                )
+            except Exception as e:
+                st.warning(f"⚠️ Warning: Tidak bisa convert review_creation_date: {e}")
         
-        return {
-            'orders': orders_df,
-            'order_items': order_items_df,
-            'order_payments': order_payments_df,
-            'order_reviews': order_reviews_df,
-            'products': products_df,
-            'product_category': product_category_df,
-            'sellers': sellers_df,
-            'customers': customers_df
-        }
+        return data_dict
+        
+    except FileNotFoundError as e:
+        st.error(f"❌ File tidak ditemukan: {e}")
+        st.info("💡 Pastikan semua file CSV berada di folder yang sama dengan dashboard.py")
+        return None
+    except pd.errors.EmptyDataError:
+        st.error("❌ Salah satu file CSV kosong atau corrupt")
+        return None
+    except pd.errors.ParserError as e:
+        st.error(f"❌ Error parsing CSV file: {e}")
+        st.info("💡 Pastikan format CSV file benar")
+        return None
     except Exception as e:
-        st.error(f"Error loading data: {e}")
+        st.error(f"❌ Error loading data: {str(e)}")
+        st.error(f"Error type: {type(e).__name__}")
         return None
 
 # ===============================
 # FUNGSI ANALISIS
 # ===============================
+@st.cache_data(show_spinner=False)
 def analyze_product_ratings(data):
     """Analisis rating produk per kategori"""
+    try:
+    try:
     # Merge datasets
     df = data['order_items'].merge(data['products'], on='product_id', how='left')
     df = df.merge(data['order_reviews'], on='order_id', how='left')
@@ -134,23 +183,34 @@ def analyze_product_ratings(data):
     category_ratings = category_ratings.sort_values('avg_rating', ascending=False)
     
     return category_ratings
+    except Exception as e:
+        st.error(f"❌ Error analyzing product ratings: {e}")
+        return pd.DataFrame()
 
+@st.cache_data(show_spinner=False)
 def analyze_payment_methods(data):
     """Analisis metode pembayaran"""
-    payments = data['order_payments'].copy()
-    
-    # Analisis per metode pembayaran
-    payment_stats = payments.groupby('payment_type').agg({
-        'payment_value': ['sum', 'mean', 'count']
-    }).round(2)
-    payment_stats.columns = ['total_value', 'avg_value', 'count']
-    payment_stats = payment_stats.reset_index()
-    payment_stats = payment_stats.sort_values('count', ascending=False)
-    
-    return payment_stats
+    try:
+        payments = data['order_payments'].copy()
+        
+        # Analisis per metode pembayaran
+        payment_stats = payments.groupby('payment_type').agg({
+            'payment_value': ['sum', 'mean', 'count']
+        }).round(2)
+        payment_stats.columns = ['total_value', 'avg_value', 'count']
+        payment_stats = payment_stats.reset_index()
+        payment_stats = payment_stats.sort_values('count', ascending=False)
+        
+        return payment_stats
+    except Exception as e:
+        st.error(f"❌ Error analyzing payment methods: {e}")
+        return pd.DataFrame()
 
+@st.cache_data(show_spinner=False)
 def analyze_sales_trend(data):
     """Analisis tren penjualan"""
+    try:
+    try:
     # Merge data
     df = data['orders'].merge(data['order_items'], on='order_id', how='left')
     df = df.merge(data['products'], on='product_id', how='left')
@@ -183,9 +243,15 @@ def analyze_sales_trend(data):
     category_growth['year_month'] = category_growth['year_month'].astype(str)
     
     return monthly_sales, category_growth
+    except Exception as e:
+        st.error(f"❌ Error analyzing sales trend: {e}")
+        return pd.DataFrame(), pd.DataFrame()
 
+@st.cache_data(show_spinner=False)
 def analyze_seller_performance(data):
     """Analisis performa seller"""
+    try:
+    try:
     # Merge data
     df = data['order_items'].merge(data['sellers'], on='seller_id', how='left')
     df = df.merge(data['order_reviews'], on='order_id', how='left')
@@ -201,42 +267,53 @@ def analyze_seller_performance(data):
     seller_stats = seller_stats.sort_values('total_sales', ascending=False)
     
     return seller_stats
+    except Exception as e:
+        st.error(f"❌ Error analyzing seller performance: {e}")
+        return pd.DataFrame()
 
+@st.cache_data(show_spinner=False)
 def analyze_delivery_time(data):
     """Analisis waktu pengiriman"""
-    orders = data['orders'].copy()
-    orders = orders[orders['order_status'] == 'delivered'].copy()
-    
-    # Calculate delivery time
-    orders['actual_delivery_time'] = (
-        orders['order_delivered_customer_date'] - orders['order_purchase_timestamp']
-    ).dt.days
-    
-    orders['estimated_delivery_time'] = (
-        orders['order_estimated_delivery_date'] - orders['order_purchase_timestamp']
-    ).dt.days
-    
-    orders['delivery_delay'] = (
-        orders['order_delivered_customer_date'] - orders['order_estimated_delivery_date']
-    ).dt.days
-    
-    # Merge with customer city
-    orders = orders.merge(data['customers'], on='customer_id', how='left')
-    
-    # City statistics
-    city_delivery = orders.groupby('customer_city').agg({
-        'actual_delivery_time': 'mean',
-        'delivery_delay': 'mean',
-        'order_id': 'count'
-    }).round(2)
-    city_delivery.columns = ['avg_delivery_days', 'avg_delay', 'total_orders']
-    city_delivery = city_delivery.reset_index()
-    city_delivery = city_delivery.sort_values('total_orders', ascending=False)
-    
-    return orders, city_delivery
+    try:
+        orders = data['orders'].copy()
+        orders = orders[orders['order_status'] == 'delivered'].copy()
+        
+        # Calculate delivery time
+        orders['actual_delivery_time'] = (
+            orders['order_delivered_customer_date'] - orders['order_purchase_timestamp']
+        ).dt.days
+        
+        orders['estimated_delivery_time'] = (
+            orders['order_estimated_delivery_date'] - orders['order_purchase_timestamp']
+        ).dt.days
+        
+        orders['delivery_delay'] = (
+            orders['order_delivered_customer_date'] - orders['order_estimated_delivery_date']
+        ).dt.days
+        
+        # Merge with customer city
+        orders = orders.merge(data['customers'], on='customer_id', how='left')
+        
+        # City statistics
+        city_delivery = orders.groupby('customer_city').agg({
+            'actual_delivery_time': 'mean',
+            'delivery_delay': 'mean',
+            'order_id': 'count'
+        }).round(2)
+        city_delivery.columns = ['avg_delivery_days', 'avg_delay', 'total_orders']
+        city_delivery = city_delivery.reset_index()
+        city_delivery = city_delivery.sort_values('total_orders', ascending=False)
+        
+        return orders, city_delivery
+    except Exception as e:
+        st.error(f"❌ Error analyzing delivery time: {e}")
+        return pd.DataFrame(), pd.DataFrame()
 
+@st.cache_data(show_spinner=False)
 def analyze_geographic_distribution(data):
     """Analisis distribusi geografis"""
+    try:
+    try:
     # Merge orders with customers
     df = data['orders'].merge(data['customers'], on='customer_id', how='left')
     df = df[df['order_status'] == 'delivered'].copy()
@@ -256,6 +333,9 @@ def analyze_geographic_distribution(data):
     state_stats = state_stats.sort_values('total_orders', ascending=False)
     
     return city_stats, state_stats
+    except Exception as e:
+        st.error(f"❌ Error analyzing geographic distribution: {e}")
+        return pd.DataFrame(), pd.DataFrame()
 
 # ===============================
 # HEADER DASHBOARD
@@ -286,23 +366,27 @@ def show_overview(data):
     """Tampilkan overview metrics"""
     st.header("📊 Overview Metrics")
     
-    # Calculate metrics
-    total_orders = len(data['orders'])
-    total_revenue = data['order_items']['price'].sum()
-    total_customers = data['customers']['customer_id'].nunique()
-    avg_order_value = total_revenue / total_orders if total_orders > 0 else 0
-    
-    # Display metrics
-    col1, col2, col3, col4 = st.columns(4)
-    
-    with col1:
-        st.metric("Total Orders", f"{total_orders:,.0f}")
-    with col2:
-        st.metric("Total Revenue", f"R$ {total_revenue:,.2f}")
-    with col3:
-        st.metric("Total Customers", f"{total_customers:,.0f}")
-    with col4:
-        st.metric("Avg Order Value", f"R$ {avg_order_value:,.2f}")
+    with st.spinner("Menghitung metrics..."):
+        try:
+            # Calculate metrics
+            total_orders = len(data['orders'])
+            total_revenue = data['order_items']['price'].sum()
+            total_customers = data['customers']['customer_id'].nunique()
+            avg_order_value = total_revenue / total_orders if total_orders > 0 else 0
+            
+            # Display metrics
+            col1, col2, col3, col4 = st.columns(4)
+            
+            with col1:
+                st.metric("Total Orders", f"{total_orders:,.0f}")
+            with col2:
+                st.metric("Total Revenue", f"R$ {total_revenue:,.2f}")
+            with col3:
+                st.metric("Total Customers", f"{total_customers:,.0f}")
+            with col4:
+                st.metric("Avg Order Value", f"R$ {avg_order_value:,.2f}")
+        except Exception as e:
+            st.error(f"❌ Error calculating overview metrics: {e}")
 
 # ===============================
 # PERTANYAAN 1: RATING PRODUK
@@ -914,12 +998,31 @@ def show_geographic_distribution(data):
 # ===============================
 def main():
     """Main application"""
-    # Load data
-    data = load_data()
+    # Load data with spinner
+    with st.spinner("🔄 Loading data... Mohon tunggu sebentar..."):
+        data = load_data()
     
     if data is None:
         st.error("❌ Gagal memuat data. Pastikan semua file CSV tersedia.")
+        st.info("""
+        📝 **Cara mengatasi masalah ini:**
+        1. Pastikan semua 8 file CSV berada di folder yang sama dengan dashboard.py
+        2. Cek nama file CSV (case-sensitive)
+        3. Pastikan file CSV tidak corrupt
+        4. File yang dibutuhkan:
+           - orders_dataset.csv
+           - order_items_dataset.csv
+           - order_payments_dataset.csv
+           - order_reviews_dataset.csv
+           - products_dataset.csv
+           - product_category_name_translation.csv
+           - sellers_dataset.csv
+           - customers_dataset.csv
+        """)
         return
+    
+    # Success message
+    st.success("✅ Data berhasil dimuat!")
     
     # Sidebar
     st.sidebar.title("🛒 Navigation")
@@ -951,21 +1054,26 @@ def main():
     show_header()
     st.markdown("---")
     
-    # Route pages
-    if page == "📊 Overview":
-        show_overview(data)
-    elif page == "⭐ Q1: Product Ratings":
-        show_product_ratings(data)
-    elif page == "💳 Q2: Payment Methods":
-        show_payment_analysis(data)
-    elif page == "📈 Q3: Sales Trend":
-        show_sales_trend(data)
-    elif page == "🏪 Q4: Seller Performance":
-        show_seller_performance(data)
-    elif page == "🚚 Q5: Delivery Time":
-        show_delivery_analysis(data)
-    elif page == "🗺️ Q6: Geographic Distribution":
-        show_geographic_distribution(data)
+    # Route pages with try-except for safety
+    try:
+        if page == "📊 Overview":
+            show_overview(data)
+        elif page == "⭐ Q1: Product Ratings":
+            show_product_ratings(data)
+        elif page == "💳 Q2: Payment Methods":
+            show_payment_analysis(data)
+        elif page == "📈 Q3: Sales Trend":
+            show_sales_trend(data)
+        elif page == "🏪 Q4: Seller Performance":
+            show_seller_performance(data)
+        elif page == "🚚 Q5: Delivery Time":
+            show_delivery_analysis(data)
+        elif page == "🗺️ Q6: Geographic Distribution":
+            show_geographic_distribution(data)
+    except Exception as e:
+        st.error(f"❌ Error menampilkan halaman: {e}")
+        st.error(f"Error type: {type(e).__name__}")
+        st.info("💡 Coba refresh halaman atau pilih halaman lain")
 
 if __name__ == "__main__":
     main()
